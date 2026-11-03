@@ -4,7 +4,6 @@ import time
 from db.database import get_db
 from services.inventory_service import (
     DEMAND_OUT_REASONS,
-    attach_inventory_history_profile,
     attach_restock_recommendation,
     get_items_with_stock,
 )
@@ -162,15 +161,61 @@ def get_dashboard_stats(start_date=None, end_date=None):
 
     return total_items, total_stock, low_stock_count, top_item, items
 
-def get_dead_stock(days=60):
+def get_dead_stock():
+    """Return inventory items that have never had a qualifying sale.
+
+    This list intentionally has its own definition.  The shared inventory history
+    profile still uses 30/60/90-day movement windows for restock decisions, while
+    this page is a catalogue-cleanup report for items that have never sold.
+    """
     conn = get_db()
-    item_rows = conn.execute("SELECT * FROM items").fetchall()
-    rows = [dict(row) for row in item_rows]
-    attach_inventory_history_profile(conn, rows, item_id_key="id", category_key="category")
-    rows = [item for item in rows if item.get("history_status") == "dead_stock"]
-    rows.sort(key=lambda item: ((item.get("last_sold_at") is not None), item.get("last_sold_at") or "", item.get("name") or ""))
-    conn.close()
-    return rows
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                items.id,
+                items.name,
+                items.description,
+                items.category,
+                COALESCE(stock_totals.current_stock, 0) AS current_stock,
+                COALESCE(items.cost_per_piece, 0) AS cost_per_piece,
+                ROUND(
+                    COALESCE(stock_totals.current_stock, 0)
+                    * COALESCE(items.cost_per_piece, 0),
+                    2
+                ) AS total_value
+            FROM items
+            LEFT JOIN (
+                SELECT
+                    item_id,
+                    SUM(
+                        CASE
+                            WHEN transaction_type = 'IN' THEN quantity
+                            WHEN transaction_type = 'OUT' THEN -quantity
+                            ELSE 0
+                        END
+                    ) AS current_stock
+                FROM inventory_transactions
+                GROUP BY item_id
+            ) AS stock_totals ON stock_totals.item_id = items.id
+            WHERE UPPER(TRIM(COALESCE(items.category, ''))) <> 'SVC'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM inventory_transactions
+                  WHERE inventory_transactions.item_id = items.id
+                    AND inventory_transactions.transaction_type = 'OUT'
+                    AND inventory_transactions.change_reason = ANY(%s)
+              )
+            ORDER BY
+                CASE WHEN COALESCE(stock_totals.current_stock, 0) > 0 THEN 0 ELSE 1 END ASC,
+                LOWER(TRIM(items.name)) ASC,
+                items.id ASC
+            """,
+            (list(DEMAND_OUT_REASONS),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
 
 
 def _matches_dead_stock_search(item, search_query):
@@ -181,19 +226,16 @@ def _matches_dead_stock_search(item, search_query):
     searchable_values = [
         item.get("name"),
         item.get("description"),
-        item.get("last_sold_display"),
+        item.get("category"),
     ]
     searchable_text = " ".join(str(value or "") for value in searchable_values).lower()
 
-    if not item.get("last_sold_at"):
-        searchable_text += " never actively sold never sold"
-    else:
-        searchable_text += " inactive"
+    searchable_text += " never sold"
 
     return all(word in searchable_text for word in normalized_query.split())
 
 
-def get_dead_stock_page(page=1, per_page=30, *, days=60, rows=None, search_query=None):
+def get_dead_stock_page(page=1, per_page=30, *, rows=None, search_query=None):
     try:
         safe_page = max(1, int(page or 1))
     except (TypeError, ValueError):
@@ -204,7 +246,7 @@ def get_dead_stock_page(page=1, per_page=30, *, days=60, rows=None, search_query
     except (TypeError, ValueError):
         safe_per_page = 30
 
-    source_rows = rows if rows is not None else get_dead_stock(days=days)
+    source_rows = rows if rows is not None else get_dead_stock()
     query_value = str(search_query or "").strip()
     if query_value:
         source_rows = [item for item in source_rows if _matches_dead_stock_search(item, query_value)]
@@ -229,6 +271,19 @@ def get_dead_stock_page(page=1, per_page=30, *, days=60, rows=None, search_query
         "start_index": start_index + 1 if total_count else 0,
         "end_index": min(end_index, total_count),
     }
+
+
+def get_dead_stock_export_rows(*, search_query=None, item_limit=None):
+    """Return every matching never-sold item, optionally limited for an export."""
+    rows = get_dead_stock()
+    query_value = str(search_query or "").strip()
+    if query_value:
+        rows = [item for item in rows if _matches_dead_stock_search(item, query_value)]
+
+    if item_limit is not None:
+        rows = rows[:item_limit]
+
+    return rows
 
 
 def _matches_low_stock_search(item, search_query):

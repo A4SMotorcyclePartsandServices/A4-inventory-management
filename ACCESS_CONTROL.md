@@ -27,6 +27,7 @@ Core pages and inventory:
 - `/api/search`
 - `/analytics`
 - `/dead-stock`
+- `/dead-stock/export/csv`
 - `/low-stock`
 - `/export/transactions`
 - `/transaction/out`
@@ -187,6 +188,7 @@ Analytics and debug:
 - `/items-analytics/stock-movement`
 - `/items-analytics/item-movement`
 - `/items-analytics/top-items`
+- `/dead-stock/export/pdf`
 - `/import/items`
 - `/import/sales`
 - `/import/inventory`

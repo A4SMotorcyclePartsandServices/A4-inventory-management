@@ -77,12 +77,27 @@
         border-radius: 3px;
         color: #ffaaaa;
     }
+    .dead-stock-actions {
+        display: flex;
+        justify-content: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        margin: 1.5rem 0;
+    }
+    .export-scope-option {
+        border: 1px solid #3b3f46;
+        border-radius: 0.45rem;
+        padding: 0.7rem 0.8rem;
+        margin-bottom: 0.65rem;
+    }
+    .export-scope-option:last-child { margin-bottom: 0; }
+    .export-scope-option .form-text { color: #adb5bd; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="text-center mb-4">
-    <h2><i class="bi bi-ghost"></i> Dead Stock (No movement in 60 days)</h2>
+    <h2><i class="bi bi-ghost"></i> Dead Stock (Items that have never been sold)</h2>
 </div>
 
 <div class="row justify-content-center mb-3">
@@ -102,10 +117,18 @@
     </div>
 </div>
 
-<div class="text-center mt-4 mb-4">
+<div class="dead-stock-actions">
     <a href="/" class="btn btn-outline-danger btn-sm">
         <i class="bi bi-arrow-left"></i> Back to Inventory
     </a>
+    <button type="button" class="btn btn-outline-success btn-sm" data-export-format="csv" data-bs-toggle="modal" data-bs-target="#deadStockExportModal">
+        <i class="bi bi-filetype-csv"></i> Generate CSV
+    </button>
+    {% if session.get('role') == 'admin' %}
+    <button type="button" class="btn btn-outline-danger btn-sm" data-export-format="pdf" data-bs-toggle="modal" data-bs-target="#deadStockExportModal">
+        <i class="bi bi-filetype-pdf"></i> Generate PDF
+    </button>
+    {% endif %}
 </div>
 
 <div class="table-responsive col-md-10 mx-auto">
@@ -113,7 +136,7 @@
         <thead>
             <tr>
                 <th>Item Name</th>
-                <th>Last Sold Date</th>
+                <th>Category</th>
                 <th>Status</th>
             </tr>
         </thead>
@@ -127,13 +150,9 @@
                         <div class="item-name-description">{{ item.description }}</div>
                         {% endif %}
                     </td>
-                    <td class="text-secondary">{{ item.last_sold_display or "Never Sold" }}</td>
+                    <td class="text-secondary">{{ item.category or "-" }}</td>
                     <td>
-                        {% if not item.last_sold_at %}
-                            <span class="badge bg-secondary status-badge">Never Actively Sold</span>
-                        {% else %}
-                            <span class="badge border border-secondary text-secondary status-badge">Inactive</span>
-                        {% endif %}
+                        <span class="badge bg-secondary status-badge">Never Sold</span>
                     </td>
                 </tr>
                 {% endfor %}
@@ -173,12 +192,52 @@
     </div>
     {% endif %}
 </div>
+
+<div class="modal fade" id="deadStockExportModal" tabindex="-1" aria-labelledby="deadStockExportModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark border-secondary">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title" id="deadStockExportModalLabel"><i class="bi bi-filetype-csv me-2" id="deadStockExportIcon"></i><span id="deadStockExportTitle">Generate CSV</span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-secondary small mb-3">Choose how many never-sold items to include. Items with quantity are listed first, then zero-quantity items; each group is alphabetical.</p>
+                <div class="export-scope-option">
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="dead-stock-export-scope" id="deadStockExportAll" value="all" checked>
+                        <label class="form-check-label" for="deadStockExportAll"><strong>All never-sold items</strong></label>
+                    </div>
+                </div>
+                <div class="export-scope-option">
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="dead-stock-export-scope" id="deadStockExportLimit" value="limit">
+                        <label class="form-check-label" for="deadStockExportLimit"><strong>First number of items</strong></label>
+                    </div>
+                    <div class="mt-2">
+                        <label class="form-label small text-secondary" for="deadStockExportLimitInput">Number of items</label>
+                        <input type="number" class="form-control form-control-sm" id="deadStockExportLimitInput" min="1" step="1" placeholder="e.g. 100" disabled>
+                        <div class="form-text">For example, enter 100 or 200.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-outline-light btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-success btn-sm" id="deadStockExportConfirm"><i class="bi bi-download me-1" id="deadStockExportConfirmIcon"></i><span id="deadStockExportConfirmText">Download CSV</span></button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script>
 const deadStockSearchInput = document.getElementById('inventorySearch');
 const deadStockSearchQuery = {{ (search_query or '')|tojson }};
+const deadStockExportModal = document.getElementById('deadStockExportModal');
+const deadStockExportLimitInput = document.getElementById('deadStockExportLimitInput');
+const deadStockExportLimit = document.getElementById('deadStockExportLimit');
+const deadStockExportConfirm = document.getElementById('deadStockExportConfirm');
+let deadStockExportFormat = 'csv';
 
 function escapeHtml(value) {
     return String(value ?? "")
@@ -227,5 +286,64 @@ document.querySelectorAll('tbody tr').forEach(row => {
     highlightText(row.querySelector('.item-name-primary'), highlightTokens);
     highlightText(row.querySelector('.item-name-description'), highlightTokens);
 });
+
+function syncDeadStockExportScope() {
+    if (!deadStockExportLimitInput || !deadStockExportLimit) return;
+    const isLimited = deadStockExportLimit.checked;
+    deadStockExportLimitInput.disabled = !isLimited;
+    if (isLimited) deadStockExportLimitInput.focus();
+}
+
+document.querySelectorAll('input[name="dead-stock-export-scope"]').forEach(input => {
+    input.addEventListener('change', syncDeadStockExportScope);
+});
+
+if (deadStockExportModal) {
+    deadStockExportModal.addEventListener('show.bs.modal', event => {
+        deadStockExportFormat = event.relatedTarget?.dataset.exportFormat === 'pdf' ? 'pdf' : 'csv';
+        const isPdf = deadStockExportFormat === 'pdf';
+        document.getElementById('deadStockExportIcon').className = `bi ${isPdf ? 'bi-filetype-pdf text-danger' : 'bi-filetype-csv text-success'} me-2`;
+        document.getElementById('deadStockExportTitle').textContent = isPdf ? 'Generate PDF' : 'Generate CSV';
+        document.getElementById('deadStockExportConfirmIcon').className = `bi ${isPdf ? 'bi-box-arrow-up-right' : 'bi-download'} me-1`;
+        document.getElementById('deadStockExportConfirmText').textContent = isPdf ? 'Open PDF' : 'Download CSV';
+        deadStockExportConfirm.classList.toggle('btn-danger', isPdf);
+        deadStockExportConfirm.classList.toggle('btn-success', !isPdf);
+        syncDeadStockExportScope();
+    });
+}
+
+if (deadStockExportConfirm) {
+    deadStockExportConfirm.addEventListener('click', () => {
+        const params = new URLSearchParams();
+        if (deadStockSearchQuery) params.set('q', deadStockSearchQuery);
+        if (deadStockExportLimit?.checked) {
+            const itemLimit = Number.parseInt(deadStockExportLimitInput?.value || '', 10);
+            if (!Number.isInteger(itemLimit) || itemLimit < 1) {
+                deadStockExportLimitInput?.setCustomValidity('Enter a whole number of at least 1.');
+                deadStockExportLimitInput?.reportValidity();
+                deadStockExportLimitInput?.focus();
+                return;
+            }
+            deadStockExportLimitInput?.setCustomValidity('');
+            params.set('scope', 'limit');
+            params.set('item_limit', String(itemLimit));
+        } else {
+            params.set('scope', 'all');
+        }
+
+        const baseUrl = deadStockExportFormat === 'pdf'
+            ? {{ url_for('export_dead_stock_pdf')|tojson }}
+            : {{ url_for('export_dead_stock_csv')|tojson }};
+        const exportUrl = `${baseUrl}?${params.toString()}`;
+        if (deadStockExportFormat === 'pdf') {
+            window.open(exportUrl, '_blank', 'noopener');
+        } else {
+            window.location.assign(exportUrl);
+        }
+        bootstrap.Modal.getInstance(deadStockExportModal)?.hide();
+    });
+}
+
+deadStockExportLimitInput?.addEventListener('input', () => deadStockExportLimitInput.setCustomValidity(''));
 </script>
 {% endblock %}

@@ -43,6 +43,7 @@ from services.transactions_service import add_transaction
 from services.analytics_service import (
     get_dashboard_stats,
     get_dead_stock,
+    get_dead_stock_export_rows,
     get_dead_stock_page,
     get_low_stock_items,
     get_low_stock_filter_chips,
@@ -566,6 +567,23 @@ def _sales_analytics_date_range_label(filters):
     return f"{format_date(filters['start_date'])} to {format_date(filters['end_date'])}"
 
 
+def _parse_dead_stock_export_limit():
+    scope = (request.args.get("scope") or "all").strip().lower()
+    if scope == "all":
+        return None, "All never-sold items"
+    if scope != "limit":
+        abort(400)
+
+    try:
+        item_limit = int((request.args.get("item_limit") or "").strip())
+    except ValueError:
+        abort(400)
+
+    if item_limit < 1:
+        abort(400)
+    return item_limit, f"First {item_limit} never-sold items"
+
+
 @app.route("/analytics/top-items/csv")
 @login_required
 def export_fastmoving_top_items_csv():
@@ -708,7 +726,7 @@ def export_sales_analytics_top_items_pdf():
 @login_required
 def dead_stock():
     """
-    Items with no sales for a long time (or never sold).
+    Inventory items that have never been sold.
     """
     page_raw = (request.args.get("page") or "").strip()
     try:
@@ -723,6 +741,77 @@ def dead_stock():
         dead_items=dead_stock_page["items"],
         dead_stock_page=dead_stock_page,
         search_query=search_query,
+    )
+
+
+@app.route("/dead-stock/export/csv")
+@login_required
+def export_dead_stock_csv():
+    search_query = (request.args.get("q") or "").strip()
+    item_limit, _ = _parse_dead_stock_export_limit()
+    rows = get_dead_stock_export_rows(search_query=search_query, item_limit=item_limit)
+    is_admin = session.get("role") == "admin"
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    headers = ["Item Name", "Description", "Category", "Quantity (pcs)"]
+    if is_admin:
+        headers.extend(["Cost per Piece", "Total Value"])
+    writer.writerow(headers)
+    for item in rows:
+        row = [
+            _safe_csv_cell(item.get("name") or ""),
+            _safe_csv_cell(item.get("description") or ""),
+            _safe_csv_cell(item.get("category") or ""),
+            item.get("current_stock") or 0,
+        ]
+        if is_admin:
+            row.extend([
+                item.get("cost_per_piece") or 0,
+                item.get("total_value") or 0,
+            ])
+        writer.writerow(row)
+
+    timestamp = today_local().strftime("%Y%m%d")
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=never_sold_items_{timestamp}.csv"},
+    )
+
+
+@app.route("/dead-stock/export/pdf")
+@admin_required
+def export_dead_stock_pdf():
+    search_query = (request.args.get("q") or "").strip()
+    item_limit, scope_label = _parse_dead_stock_export_limit()
+    rows = get_dead_stock_export_rows(search_query=search_query, item_limit=item_limit)
+    total_value = round(sum(float(item.get("total_value") or 0) for item in rows), 2)
+    filename = f"never-sold-items-{today_local().strftime('%Y%m%d')}.html"
+
+    return Response(
+        render_template(
+            "reports/fastmoving_pdf.html",
+            report_title="Never Sold Items",
+            report_subtitle="Inventory items with no recorded customer or bundle sale.",
+            generated_at=now_local().strftime("%b %d, %Y %I:%M %p"),
+            filters={
+                "Items Included": len(rows),
+                "Total Value": f"PHP {total_value:,.2f}",
+                "Search": search_query or "All items",
+                "Export Scope": scope_label,
+            },
+            columns=[
+                {"key": "name", "label": "Item", "type": "item"},
+                {"key": "category", "label": "Category"},
+                {"key": "current_stock", "label": "Quantity (pcs)", "class": "number"},
+                {"key": "cost_per_piece", "label": "Cost / Piece", "type": "money", "class": "number"},
+                {"key": "total_value", "label": "Total Value", "type": "money", "class": "number strong"},
+            ],
+            rows=rows,
+            empty_message="No never-sold items matched this export.",
+        ),
+        headers={"Content-Disposition": f"inline; filename={filename}"},
     )
 
 
