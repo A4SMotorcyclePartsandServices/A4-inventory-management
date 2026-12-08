@@ -1,5 +1,5 @@
 from db.database import get_db
-from utils.cash_categories import normalize_cash_category_label
+from utils.cash_categories import is_operating_cash_out_category
 from utils.formatters import format_date
 
 
@@ -9,15 +9,6 @@ from utils.formatters import format_date
 
 MECHANIC_QUOTA = 625.0
 MECHANIC_PAYOUT_CAP = 500.0
-EXCLUDED_PROFIT_CARD_CASH_OUT_SYSTEM_KEYS = {
-    "cash_out_mechanic_payout",
-}
-EXCLUDED_PROFIT_CARD_CASH_OUT_LABELS = {
-    normalize_cash_category_label("Mechanic Payout"),
-    normalize_cash_category_label("To Gcash/E-wallet account (non-related to shop)"),
-    normalize_cash_category_label("Bank Deposit"),
-    normalize_cash_category_label("Others (non-related to shop)"),
-}
 
 
 def _num(value):
@@ -41,15 +32,14 @@ def _get_mechanic_payout_sales(sales_rows):
     ]
 
 
-def _get_profit_card_cash_ledger_expense(conn, start_date, end_date):
+def _get_operating_cash_ledger_expense(conn, start_date, end_date):
+    """Sum only cash-outs classified as Operating expenses in the ledger summary."""
     cash_rows = conn.execute(
         """
         SELECT
             ce.amount,
-            ce.category,
-            cec.system_key
+            ce.category
         FROM cash_entries ce
-        LEFT JOIN cash_entry_categories cec ON cec.id = ce.cash_category_id
         WHERE ce.entry_type = 'CASH_OUT'
           AND COALESCE(ce.is_deleted, FALSE) = FALSE
           AND DATE(ce.created_at) BETWEEN %s AND %s
@@ -59,38 +49,9 @@ def _get_profit_card_cash_ledger_expense(conn, start_date, end_date):
 
     total = 0.0
     for row in cash_rows:
-        system_key = (row["system_key"] or "").strip()
-        if system_key in EXCLUDED_PROFIT_CARD_CASH_OUT_SYSTEM_KEYS:
+        if not is_operating_cash_out_category(row["category"]):
             continue
-
-        normalized_label = normalize_cash_category_label(row["category"])
-        if normalized_label in EXCLUDED_PROFIT_CARD_CASH_OUT_LABELS:
-            continue
-
         total += _num(row["amount"])
-
-    cleared_cheque_rows = conn.execute(
-        """
-        SELECT pc.cheque_amount
-        FROM payable_cheques pc
-        WHERE pc.status = 'CLEARED'
-          AND DATE(pc.updated_at) BETWEEN %s AND %s
-        """,
-        (start_date, end_date),
-    ).fetchall()
-    total += sum(_num(row["cheque_amount"]) for row in cleared_cheque_rows)
-
-    paid_cash_payment_rows = conn.execute(
-        """
-        SELECT pcp.amount
-        FROM payable_cash_payments pcp
-        WHERE pcp.status = 'PAID'
-          AND DATE(pcp.updated_at) BETWEEN %s AND %s
-        """,
-        (start_date, end_date),
-    ).fetchall()
-    total += sum(_num(row["amount"]) for row in paid_cash_payment_rows)
-
     return round(total, 2)
 
 
@@ -1915,7 +1876,7 @@ def get_sales_report_by_date(report_date):
         ),
         2,
     )
-    total_cash_ledger_expense = _get_profit_card_cash_ledger_expense(conn, report_date, report_date)
+    total_cash_ledger_expense = _get_operating_cash_ledger_expense(conn, report_date, report_date)
     total_shop_comm_from_paid = round(
         total_service_revenue - totals["total_mech_cut_from_paid"] - total_bundle_shop_share,
         2,
@@ -1944,7 +1905,6 @@ def get_sales_report_by_date(report_date):
     )
     total_shop_expense = round(
         total_cash_ledger_expense
-        + total_mechanic_payout_expense
         + total_mechanic_supply_expense,
         2,
     )
@@ -2317,7 +2277,7 @@ def get_sales_report_by_range(start_date, end_date):
         ),
         2,
     )
-    total_cash_ledger_expense = _get_profit_card_cash_ledger_expense(conn, start_date, end_date)
+    total_cash_ledger_expense = _get_operating_cash_ledger_expense(conn, start_date, end_date)
     total_shop_comm_from_paid = round(
         total_service_revenue - totals["total_mech_cut_from_paid"] - total_bundle_shop_share,
         2,
@@ -2346,7 +2306,6 @@ def get_sales_report_by_range(start_date, end_date):
     )
     total_shop_expense = round(
         total_cash_ledger_expense
-        + total_mechanic_payout_expense
         + total_mechanic_supply_expense,
         2,
     )

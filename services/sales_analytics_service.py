@@ -1,19 +1,11 @@
 from datetime import datetime, timedelta
 
 from db.database import get_db
-from utils.cash_categories import normalize_cash_category_label
+from utils.cash_categories import is_operating_cash_out_category
 from services.reports_service import (
     get_sales_report_by_range,
 )
 from services.top_items_service import get_sales_top_items, normalize_top_items_limit
-
-
-EXPENSE_BREAKDOWN_EXCLUDED_LABELS = {
-    normalize_cash_category_label("Bank Deposit"),
-    normalize_cash_category_label("Others (Non-related to shop)"),
-    normalize_cash_category_label("To Gcash/E-Wallet Account (Non-related to shop)"),
-    normalize_cash_category_label("To Gcash/E-wallet Account (Non-related to shop)"),
-}
 
 
 def _num(value):
@@ -184,7 +176,7 @@ def _get_expense_breakdown(conn, start_date, end_date):
     breakdown = []
     for row in rows:
         category = str(row["category"] or "").strip() or "Uncategorized"
-        if normalize_cash_category_label(category) in EXPENSE_BREAKDOWN_EXCLUDED_LABELS:
+        if not is_operating_cash_out_category(category):
             continue
         breakdown.append({
             "category": category,

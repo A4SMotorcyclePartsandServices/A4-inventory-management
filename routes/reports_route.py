@@ -20,6 +20,7 @@ from services.cash_service import get_cash_entries_for_report, get_cash_summary
 from services.payables_service import get_cleared_cheque_entries_for_report
 from services.inventory_service import DEMAND_OUT_REASONS, attach_restock_recommendation
 from utils.formatters import format_date
+from utils.cash_categories import get_cash_out_report_section
 from utils.timezone import now_local, today_local
 
 reports_bp = Blueprint("reports", __name__)
@@ -473,35 +474,9 @@ def _build_cash_out_report_sections(groups):
         for label, key in section_defs
     }
 
-    payables = {
-        "payable paid by cash",
-        "cheque cleared (via bank)",
-    }
-    reversals = {
-        "sale refund",
-        "exchange/refund",
-        "voided sale",
-    }
-    transfers = {
-        "bank deposit",
-        "others (non-related to shop)",
-        "to gcash/e-wallet account (related to shop)",
-        "to gcash/e-wallet account (non-related to shop)",
-    }
-
     for group in groups or []:
         category = str(group.get("category") or "").strip()
-        normalized = " ".join(category.lower().split())
-        if normalized in payables:
-            section_key = "payables"
-        elif normalized in reversals:
-            section_key = "reversals"
-        elif "(related to shop)" in normalized:
-            section_key = "operating"
-        elif normalized in transfers:
-            section_key = "transfers"
-        else:
-            section_key = "operating"
+        section_key = get_cash_out_report_section(category)
 
         section = sections[section_key]
         amount = round(float(group.get("total_amount") or 0), 2)

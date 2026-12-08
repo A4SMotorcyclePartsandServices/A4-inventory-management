@@ -887,7 +887,7 @@
 <div class="row g-3 mb-3">
     {% set product_profit = analytics.summary.product_profit or 0 %}
     {% set service_revenue = analytics.summary.service_revenue or 0 %}
-    {% set shop_expense = analytics.summary.total_shop_expense or ((analytics.summary.total_cash_ledger_expense or 0) + (analytics.summary.total_mechanic_payout_expense or 0) + (analytics.summary.total_mechanic_supply_expense or 0)) %}
+    {% set shop_expense = analytics.summary.total_shop_expense or ((analytics.summary.total_cash_ledger_expense or 0) + (analytics.summary.total_mechanic_supply_expense or 0)) %}
     {% set total_profit_result = analytics.summary.profit_with_shop_share if analytics.summary.profit_with_shop_share is not none else (product_profit + service_revenue - shop_expense) %}
     {% set profit_is_loss = total_profit_result < 0 %}
     {% set product_result_label = 'Loss' if profit_is_loss else 'Gross Income' %}
@@ -900,7 +900,7 @@
                     <div class="profit-spotlight-title">Profit Analysis</div>
                     <div class="profit-main-meta">
                         <span class="dot"></span>
-                        Product profit plus service revenue, less shop expenses
+                        Product profit plus service revenue, less operating expenses
                     </div>
                     <div class="profit-spotlight-status {{ 'loss' if profit_is_loss else 'profit' }}">{{ '− ' if profit_is_loss else '' }}{{ product_result_label }}</div>
                     <div class="profit-spotlight-value">{{ product_result_prefix }}PHP {{ "{:,.2f}".format(product_result_display) }}</div>
@@ -909,7 +909,7 @@
                         - Cost (PHP {{ "{:,.2f}".format(analytics.summary.product_cost) }})
                         + Service Revenue (PHP {{ "{:,.2f}".format(service_revenue) }})
                         {% if shop_expense > 0 %}
-                        - Expenses (PHP {{ "{:,.2f}".format(shop_expense) }})
+                        - Operating Expenses (PHP {{ "{:,.2f}".format(shop_expense) }})
                         {% endif %}
                         = {{ product_result_prefix }}{{ product_result_label }} PHP {{ "{:,.2f}".format(product_result_display) }}
                     </div>
@@ -933,7 +933,7 @@
                     </div>
                     {% if shop_expense > 0 %}
                     <div class="profit-breakdown-row">
-                        <span class="profit-breakdown-label">Expenses</span>
+                        <span class="profit-breakdown-label">Operating Expenses</span>
                         <span class="profit-breakdown-value cost">PHP {{ "{:,.2f}".format(shop_expense) }}</span>
                     </div>
                     {% endif %}
@@ -957,9 +957,9 @@
                 </div>
                 {% if shop_expense > 0 %}
                 <div class="profit-metric cost">
-                    <div class="profit-metric-label">Expenses</div>
+                    <div class="profit-metric-label">Operating Expenses</div>
                     <div class="profit-metric-value">PHP {{ "{:,.2f}".format(shop_expense) }}</div>
-                    <div class="profit-metric-sub">Shop expenses for the selected period, including cash ledger/payables, calculated mechanic payout, and mechanic supply.</div>
+                    <div class="profit-metric-sub">This includes all Operating Expenses such as BIR Payment, Mechanic Payout, Others (Related to shop), PagIbig Payment, Parts Purchase, Philhealth Payment, Retainer's Fee, SSS Payment, Staff Expense/Allowance, Staff Salary, Stationery/Office Supplies, Subscription Fees, To Gcash/E-Wallet Account (Related to shop), Transportation, Utilities, and Mechanic Supply.</div>
                 </div>
                 {% endif %}
                 <div class="profit-metric revenue">
@@ -1017,8 +1017,8 @@
 <div class="row g-3 mb-3">
     <div class="col-12">
         <div class="panel-card">
-            <h3>Expenses metric</h3>
-            <div class="panel-meta">Expense breakdown by cash-out category for the selected range, excluding bank deposit, non-shop others, and non-shop e-wallet transfers.</div>
+            <h3>Operating expenses metric</h3>
+            <div class="panel-meta">Operating cash-out breakdown for the selected range, using the Cash Ledger Summary classification.</div>
             <div class="chart-wrap expense-chart-wrap" id="expenseBreakdownChartWrap">
                 <canvas id="expenseBreakdownChart"></canvas>
             </div>

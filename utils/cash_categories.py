@@ -152,3 +152,27 @@ CASH_CATEGORY_BACKFILL_ALIASES = {
 
 def normalize_cash_category_label(label):
     return " ".join(str(label or "").strip().lower().split())
+
+
+def get_cash_out_report_section(category):
+    """Return the Cash Ledger Summary section for a cash-out category."""
+    normalized = normalize_cash_category_label(category)
+    if normalized in {"payable paid by cash", "cheque cleared (via bank)"}:
+        return "payables"
+    if normalized in {"sale refund", "exchange/refund", "voided sale"}:
+        return "reversals"
+    if "(related to shop)" in normalized:
+        return "operating"
+    if normalized in {
+        "bank deposit",
+        "others (non-related to shop)",
+        "to gcash/e-wallet account (related to shop)",
+        "to gcash/e-wallet account (non-related to shop)",
+    }:
+        return "transfers"
+    return "operating"
+
+
+def is_operating_cash_out_category(category):
+    """Whether a cash-out category belongs in Operating expenses."""
+    return get_cash_out_report_section(category) == "operating"
